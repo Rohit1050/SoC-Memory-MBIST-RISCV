@@ -20,7 +20,7 @@
  *   s03 -> MBIST Controller (64-bit AXI4 master, drives DMA Slave Port region)
  *
  * Master (m00-m06) = targets the crossbar drives OUT to:
- *   m00 -> VeeR EL2 DMA Slave Port (fronts ICCM + DCCM)      base 0x0000_0000, 1 MB window
+ *   m00 -> VeeR EL2 DMA Slave Port (fronts ICCM + DCCM)      base 0xE000_0000, 512 MB window
  *   m01 -> UART               (AXI4-Lite, via bridge)         base 0x4000_0000, 4 KB window
  *   m02 -> System Timer       (AXI4-Lite, via bridge)         base 0x4000_1000, 4 KB window
  *   m03 -> GPIO               (AXI4-Lite, via bridge)         base 0x4000_2000, 4 KB window
@@ -52,11 +52,12 @@ module axi_interconnect_wrap_4x7 #
     parameter M_REGIONS = 1,
 
     // Base addresses must be naturally aligned to their window size.
-    // m00: 1 MB window (ADDR_WIDTH=20) — covers ICCM (0x0004_0000) and
-    //      DCCM (0x0008_0000) behind the single DMA Slave Port.
+    // m00: 512 MB window (ADDR_WIDTH=29) — covers ICCM (0xEE000000, 64 KB) and
+    //      DCCM (0xF0040000, 64 KB) behind the single DMA Slave Port.
+    //      Window: 0xE0000000 – 0xFFFFFFFF.  Peripheral range 0x4000_xxxx is outside.
     // m01-m06: 4 KB windows (ADDR_WIDTH=12) — one per AXI4-Lite peripheral.
-    parameter M00_BASE_ADDR  = 32'h0000_0000, // -> VeeR EL2 DMA Slave Port (ICCM/DCCM)
-    parameter M00_ADDR_WIDTH = {M_REGIONS{32'd20}},
+    parameter M00_BASE_ADDR  = 32'hE000_0000, // -> VeeR EL2 DMA Slave Port (ICCM @ 0xEE000000 / DCCM @ 0xF0040000)
+    parameter M00_ADDR_WIDTH = {M_REGIONS{32'd29}},
     parameter M00_CONNECT_READ  = 4'b1111,
     parameter M00_CONNECT_WRITE = 4'b1111,
     parameter M00_SECURE = 1'b0,

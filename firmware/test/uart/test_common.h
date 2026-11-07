@@ -54,15 +54,16 @@
 #define ALGO_CB 0x0
 #define ALGO_MC 0x1
 
-#define DCCM_BASE 0x00080000
-/* DCCM_END is the last safe MBIST scan address — stops below firmware .data
- * which link.ld places at 0x0008_2000.  Scanning beyond 0x0008_1FF8
- * would overwrite live stack and globals.  Full DCCM top is 0x0008_3FFF
- * but that region belongs to firmware at runtime. */
-#define DCCM_END  0x00081FF8  /* = MB_END — safe MBIST ceiling, below .data at 0x0008_2000 */
-#define MB_START  0x00080000
-#define MB_END    0x00081FF8
-#define MB_SM_END 0x00080078
+#define DCCM_BASE 0xF0040000
+/* DCCM_END is the last safe MBIST scan address — stops 8 KB below DCCM top
+ * to leave room for firmware .data/.bss and stack (stack_top = 0xF0050000).
+ * Full DCCM is 0xF0040000–0xF004FFFF (64 KB).  Scanning beyond 0xF004DFF8
+ * would risk overwriting live stack and globals.
+ * DCCM_SADR = 0xF0040000, DCCM_SIZE = 64 KB (el2_param.vh). */
+#define DCCM_END  0xF004DFF8  /* = MB_END — safe MBIST ceiling, 8 KB below top */
+#define MB_START  0xF0040000
+#define MB_END    0xF004DFF8
+#define MB_SM_END 0xF0040078
 
 #define POLL_TIMEOUT 1000000
 

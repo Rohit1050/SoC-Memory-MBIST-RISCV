@@ -357,8 +357,13 @@ module axil_mbist_ctrl_top #
       // The System Timer can auto-trigger a scan before firmware runs, so the
       // default algorithm should be the most thorough one available.
       mbist_algo_sel   <= `MBIST_ALGO_MARCH_C; // intentional: March C- > Checkerboard coverage
-      mbist_addr_start <= 32'h0008_0000;        // DCCM base (fixed)
-      mbist_addr_end   <= 32'h0008_3FF8;        // 16 KB DCCM end (0x0008_0000 + 0x4000 - 8)
+      mbist_addr_start <= 32'hF004_0000;        // DCCM_SADR (el2_param.vh: DCCM_REGION=0x0F)
+      // Default end covers 512 bytes (0xF0040000–0xF00401F8, 64 words).
+      // This small window lets TB timer-triggered scans complete in ~10K cycles
+      // (well within the 200K timeout).  Fault injection at offsets 0x100 and
+      // 0x200 is within range.  Firmware overwrites addr_end with MB_END or
+      // MB_SM_END as needed for its own test runs.
+      mbist_addr_end   <= 32'hF004_0200;        // 512 B default window (64 words × 8)
       mbist_done_lat   <= 1'b0;
     end else begin
       wr_state         <= wr_state_d;

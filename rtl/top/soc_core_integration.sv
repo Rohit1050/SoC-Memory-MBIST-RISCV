@@ -56,11 +56,10 @@
  *     the connection can be made in the next integration pass without modifying
  *     this file — simply OR dccm_ecc_double_error into nmi_int_i at the SoC top.
  *
- * (b) rst_vec is set to 31'h0002_0000 (i.e. address 0x0004_0000), the base of
- *     the 16 KB ICCM window (0x0004_0000–0x0004_3FFF).  This is valid: the
- *     first instruction fetch after reset will target 0x0004_0000 which lies
- *     within the 16 KB ICCM.
- *     Note: the PRM passes rst_vec as bits [31:1]; 0x0004_0000 >> 1 = 31'h0002_0000.
+ * (b) rst_vec is set to 31'h7700_0000 (i.e. address 0xEE000000), the base of
+ *     the 64 KB ICCM window (0xEE000000–0xEE00FFFF) as defined by ICCM_SADR
+ *     in el2_param.vh (ICCM_REGION=0x0E, offset=0x0).
+ *     Note: the PRM passes rst_vec as bits [31:1]; 0xEE000000 >> 1 = 31'h7700_0000.
  *
  * ─── Revision History ─────────────────────────────────────────────────────────
  *   Rev | Date       | Description
@@ -250,6 +249,11 @@ import el2_pkg::*;
   output logic                          m03_axi_rready,
 
   // m04 — MBIST Controller CSR (0x4000_3000)
+  // Both crossbar and MBIST bridge/slave are instantiated INSIDE this module.
+  // All m04 signals are therefore outputs — driven either by the crossbar
+  // (AW/W/AR/RREADY direction) or by the bridge/MBIST-slave response path
+  // (AWREADY/WREADY/B*/ARREADY/R* direction).  The TB connects these as
+  // observation-only wires; it does NOT drive any m04 port.
   output logic [XBAR_ID_WIDTH-1:0]      m04_axi_awid,
   output logic [XBAR_ADDR_WIDTH-1:0]    m04_axi_awaddr,
   output logic [7:0]                    m04_axi_awlen,
@@ -647,10 +651,10 @@ import el2_pkg::*;
     .rst_l           (rst_l_i),
     .dbg_rst_l       (dbg_rst_l_i),
 
-    // STEP 6: Boot vector — ICCM base 0x0004_0000, passed as [31:1]
-    // rst_vec[31:1] = 31'h0002_0000  →  full address = 0x0004_0000
-    // Verification: 0x0004_0000 lies in [0x0004_0000, 0x0004_3FFF] — VALID
-    .rst_vec         (31'h0002_0000),
+    // STEP 6: Boot vector — ICCM_SADR = 0xEE000000 (el2_param.vh: ICCM_REGION=0x0E, offset=0x0)
+    // rst_vec[31:1] = 31'h7700_0000  →  full address = 0xEE000000
+    // PRM §2.1: rst_vec carries addr[31:1]; 0xEE000000 >> 1 = 0x7700_0000
+    .rst_vec         (31'h7700_0000),
 
     // STEP 5: nmi_int tied LOW — known gap, see header comment (a)
     .nmi_int         (1'b0),
@@ -1120,7 +1124,15 @@ import el2_pkg::*;
     .ARUSER_ENABLE   (0),
     .RUSER_ENABLE    (0),
     .FORWARD_ID      (0),
-    .M_REGIONS       (1)
+    .M_REGIONS       (1),
+    // m00 address window: covers ICCM (0xEE000000) and DCCM (0xF0040000).
+    // Both fall within the 512 MB region 0xE0000000–0xFFFFFFFF (29-bit window).
+    // The peripheral range (0x40000000–0x40005FFF) is outside this region, so
+    // there is no overlap with m01–m06.  The VeeR DMA ctrl internally range-checks
+    // accesses against its own ICCM_SADR/DCCM_SADR; unreachable addresses in
+    // the window simply receive a core-side error response (no bus hang).
+    .M00_BASE_ADDR   (32'hE000_0000),
+    .M00_ADDR_WIDTH  ({1{32'd29}})     // 512 MB: 0xE0000000 – 0xFFFFFFFF
   ) u_crossbar (
     .clk  (clk_i),
     .rst  (~rst_l_i),   // crossbar uses active-high reset

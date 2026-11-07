@@ -7,6 +7,16 @@ static void mbist_report(void) {
 }
 
 int main(void) {
+    /* ------------------------------------------------------------------
+     * Peripheral bus routing check — MUST be first, before any uart_print.
+     * Read GPIO_IN to generate an AXI AR transaction on the GPIO slave
+     * port (m03).  TC02 waits for this within 3000 cycles of boot; any
+     * uart_print() before it would burn > 100 K cycles in THRE polling.
+     * ------------------------------------------------------------------*/
+    GPIO_DIR = 0x00;            /* AW on m03 — all pins input */
+    volatile uint32_t gpio_in_val = GPIO_IN;  /* AR on m03 — TC02 check */
+    (void)gpio_in_val;
+
     test_header("TEST SUITE: MBIST Controller");
 
     uart_print("[SUBTEST 1] Verifying configuration registers...\n");

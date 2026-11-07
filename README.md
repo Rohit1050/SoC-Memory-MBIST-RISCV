@@ -79,6 +79,26 @@ Full signal lists, register maps, and address-decode rules are in the [project d
 │   └── gpio/
 ├── fw/                   # C firmware (RV32IMC, boot/init, ISRs, result reporting)
 ├── tb/                   # Testbenches (unit + full-SoC)
+├── VIPs/                 # Verification IPs for individual peripherals
+│   ├── ecc_status_vip/    # ECC status monitor VIP
+│   ├── gpio_vip/          # GPIO peripheral VIP
+│   ├── uart_vip/          # UART communication VIP
+│   └── wdt_timeout_vip/   # Watchdog timer timeout VIP
+├── docs/                 # Architecture, memory map, verification plan
+└── README.md
+```
+
+```
+.
+├── rtl/                  # SystemVerilog RTL (core wrapper, interconnect, custom IPs)
+│   ├── mbist_controller/
+│   ├── ecc_monitor/
+│   ├── watchdog_timer/
+│   ├── system_timer/
+│   ├── uart/
+│   └── gpio/
+├── fw/                   # C firmware (RV32IMC, boot/init, ISRs, result reporting)
+├── tb/                   # Testbenches (unit + full-SoC)
 ├── docs/                 # Architecture, memory map, verification plan
 └── README.md
 ```

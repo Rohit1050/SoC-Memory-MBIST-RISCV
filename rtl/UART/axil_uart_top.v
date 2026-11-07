@@ -204,12 +204,14 @@ module axil_uart_top (
   genvar I;
   generate
     for (I = 0; I < AXI_DATA_WIDTH; I = I + 1) begin : uart_lsr_assignment_gen
-      case (I)
-        UART_LSR_THRE:       assign uart_lsr_reg_int[I] = available_write_space_int;
-        UART_LSR_TEMT:       assign uart_lsr_reg_int[I] = available_write_space_int;
-        UART_LSR_DATA_READY: assign uart_lsr_reg_int[I] = ~rx_status_int[AXI_FIFO_ADDR];
-        default:             assign uart_lsr_reg_int[I] = 1'b0;
-      endcase
+      if (I == UART_LSR_THRE)
+        assign uart_lsr_reg_int[I] = available_write_space_int;
+      else if (I == UART_LSR_TEMT)
+        assign uart_lsr_reg_int[I] = available_write_space_int;
+      else if (I == UART_LSR_DATA_READY)
+        assign uart_lsr_reg_int[I] = ~rx_status_int[AXI_FIFO_ADDR];
+      else
+        assign uart_lsr_reg_int[I] = 1'b0;
     end
   endgenerate
 

@@ -27,7 +27,7 @@
 // =============================================================================
 `timescale 1ns/1ps
 
-module uart_monitor #(
+module uart_ascii_monitor #(
   parameter CLK_FREQ_HZ  = 50_000_000,
   parameter BAUD_RATE    = 115_200,
   parameter DATA_BITS    = 8

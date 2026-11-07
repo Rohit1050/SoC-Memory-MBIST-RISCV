@@ -1,8 +1,10 @@
 ENTRY(_start)
 
 MEMORY {
-    iccm (rx) : ORIGIN = 0x00040000, LENGTH = 16K
-    dccm (rw) : ORIGIN = 0x00082000, LENGTH = 8K
+    /* ICCM_SADR = 0xEE000000, ICCM_SIZE = 64 KB  (el2_param.vh: ICCM_REGION=0x0E) */
+    iccm (rx) : ORIGIN = 0xEE000000, LENGTH = 64K
+    /* DCCM_SADR = 0xF0040000, DCCM_SIZE = 64 KB  (el2_param.vh: DCCM_REGION=0x0F) */
+    dccm (rw) : ORIGIN = 0xF0040000, LENGTH = 64K
 }
 
 SECTIONS {
@@ -41,5 +43,5 @@ SECTIONS {
         _bss_end = .;
     } > dccm
 
-    _stack_top = ORIGIN(dccm) + LENGTH(dccm);
+    _stack_top = ORIGIN(dccm) + LENGTH(dccm);  /* 0xF0050000 — top of 64 KB DCCM */
 }

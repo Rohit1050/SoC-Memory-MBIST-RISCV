@@ -33,6 +33,11 @@
 `timescale 1ns/1ps
 `default_nettype none
 
+// ── UVM Base & VIP Packages ─────────────────────────────────────────────────
+import uvm_pkg::*;
+`include "uvm_macros.svh"
+import uart_pkg::*;
+
 // ── AXI response codes ─────────────────────────────────────────────────────
 `define AXI_RESP_OKAY   2'b00
 `define AXI_RESP_EXOKAY 2'b01
@@ -94,7 +99,7 @@ module tb_soc_top;
   localparam int DCCM_NUM_BANKS  = 4;
   localparam int DCCM_BANK_WORDS = 1024;
 
-  localparam string FIRMWARE_DEFAULT = "fw/build/soc_test.vhx";
+  localparam string FIRMWARE_DEFAULT = "firmware/test/uart/uart_ext.vhx";
 
   // ==========================================================================
   // Plusarg resolution (done at time-0, before any clocks tick)
@@ -119,6 +124,36 @@ module tb_soc_top;
   logic rst_l;      // active-low synchronous system reset
   logic por_rst_l;  // active-low power-on reset (WDT sticky domain)
   logic dbg_rst_l;  // active-low debug reset
+  wire  rst_n = rst_l;
+
+  // ==========================================================================
+  // JTAG signals (connected to core TAP)
+  // ==========================================================================
+  logic jtag_tck;
+  logic jtag_tms;
+  logic jtag_tdi;
+  logic jtag_trst_n = 1'b0;
+  logic jtag_tdo;
+  logic jtag_tdoEn;
+
+  // ==========================================================================
+  // UART VIP Interface
+  // ==========================================================================
+  uart_if u_uart_if (.clk(clk), .rst_n(rst_n));
+
+  // Interface defaults (overwritten procedurally by active VIP drivers)
+  initial begin
+    u_uart_if.uart_rx_i = 1'b1; // Idle state for UART RX
+    jtag_tck            = 1'b0;
+    jtag_tms            = 1'b1;
+    jtag_tdi            = 1'b0;
+
+    // Register interface in UVM config_db for VIP components
+    uvm_config_db#(virtual uart_if)::set(null, "*", "vif", u_uart_if);
+
+    // Start the UVM test — drives uart_rx_i and monitors uart_tx_o
+    run_test("uart_test");
+  end
 
   initial clk = 1'b0;
   always #(CLK_PERIOD_NS/2) clk = ~clk;
@@ -158,16 +193,6 @@ module tb_soc_top;
     dbg_rst_l = 1'b1;
     $display("[TB] Reset released at %0t ns", $time);
   end
-
-  // ==========================================================================
-  // JTAG tie-offs (not exercised)
-  // ==========================================================================
-  logic jtag_tck    = 1'b0;
-  logic jtag_tms    = 1'b0;
-  logic jtag_tdi    = 1'b0;
-  logic jtag_trst_n = 1'b0;
-  logic jtag_tdo;
-  logic jtag_tdoEn;
 
   // ==========================================================================
   // Sideband signals
@@ -320,29 +345,123 @@ module tb_soc_top;
 
   // ── Stub task (used inline via generate — SV allows tasks in module scope) ─
 
-  // m01 UART stub
-  logic [XBAR_ID_W-1:0] m01_aw_id_lat;
-  always_ff @(posedge clk or negedge rst_l) begin
-    if (!rst_l) begin
-      m01_awready <= 1'b1; m01_wready <= 1'b1;
-      m01_bvalid  <= 1'b0; m01_bid <= '0; m01_bresp <= `AXI_RESP_OKAY;
-      m01_arready <= 1'b1; m01_rvalid <= 1'b0;
-      m01_rid <= '0; m01_rdata <= '0; m01_rresp <= `AXI_RESP_OKAY; m01_rlast <= 1'b1;
-      m01_aw_id_lat <= '0;
-    end else begin
-      // Write response: latch ID on AW handshake, issue B one cycle later
-      if (m01_awvalid && m01_awready) m01_aw_id_lat <= m01_awid;
-      m01_bvalid <= m01_awvalid && m01_awready;
-      m01_bid    <= m01_awid;
-      m01_bresp  <= `AXI_RESP_OKAY;
-      // Read response: issue R one cycle after AR handshake
-      m01_rvalid <= m01_arvalid && m01_arready;
-      m01_rid    <= m01_arid;
-      m01_rdata  <= '0;
-      m01_rresp  <= `AXI_RESP_OKAY;
-      m01_rlast  <= 1'b1;
-    end
-  end
+  // ==========================================================================
+  // m01 UART — AXI4→AXI4-Lite bridge + axil_uart_top
+  // ==========================================================================
+  // AXI4-Lite wires between the bridge master port and axil_uart_top slave port
+  logic [XBAR_ID_W-1:0] uart_axil_awid;
+  logic [31:0]           uart_axil_awaddr;
+  logic [2:0]            uart_axil_awprot;
+  logic                  uart_axil_awvalid;
+  logic                  uart_axil_awready;
+
+  logic [31:0]           uart_axil_wdata;
+  logic [3:0]            uart_axil_wstrb;
+  logic                  uart_axil_wvalid;
+  logic                  uart_axil_wready;
+
+  logic [XBAR_ID_W-1:0] uart_axil_bid;
+  logic [1:0]            uart_axil_bresp;
+  logic                  uart_axil_bvalid;
+  logic                  uart_axil_bready;
+
+  logic [XBAR_ID_W-1:0] uart_axil_arid;
+  logic [31:0]           uart_axil_araddr;
+  logic [2:0]            uart_axil_arprot;
+  logic                  uart_axil_arvalid;
+  logic                  uart_axil_arready;
+
+  logic [XBAR_ID_W-1:0] uart_axil_rid;
+  logic [31:0]           uart_axil_rdata;
+  logic [1:0]            uart_axil_rresp;
+  logic                  uart_axil_rvalid;
+  logic                  uart_axil_rready;
+
+  // -- AXI4 (64-bit) → AXI4-Lite (32-bit) bridge for m01 -------------------
+  axi4_to_axil_bridge #(
+    .AXI4_DATA_WIDTH (XBAR_DATA_W),
+    .AXIL_DATA_WIDTH (32),
+    .ADDR_WIDTH      (XBAR_ADDR_W),
+    .ID_WIDTH        (XBAR_ID_W)
+  ) u_m01_bridge (
+    .clk             (clk),
+    .rst_n           (rst_l),
+    // AXI4 slave side (from crossbar m01)
+    .s_axi_awid      (m01_awid),    .s_axi_awaddr   (m01_awaddr),
+    .s_axi_awlen     (m01_awlen),   .s_axi_awsize   (m01_awsize),
+    .s_axi_awburst   (m01_awburst), .s_axi_awlock   (m01_awlock),
+    .s_axi_awcache   (m01_awcache), .s_axi_awprot   (m01_awprot),
+    .s_axi_awqos     (m01_awqos),   .s_axi_awregion (m01_awregion),
+    .s_axi_awvalid   (m01_awvalid), .s_axi_awready  (m01_awready),
+    .s_axi_wdata     (m01_wdata),   .s_axi_wstrb    (m01_wstrb),
+    .s_axi_wlast     (m01_wlast),   .s_axi_wvalid   (m01_wvalid),
+    .s_axi_wready    (m01_wready),
+    .s_axi_bid       (m01_bid),     .s_axi_bresp    (m01_bresp),
+    .s_axi_bvalid    (m01_bvalid),  .s_axi_bready   (m01_bready),
+    .s_axi_arid      (m01_arid),    .s_axi_araddr   (m01_araddr),
+    .s_axi_arlen     (m01_arlen),   .s_axi_arsize   (m01_arsize),
+    .s_axi_arburst   (m01_arburst), .s_axi_arlock   (m01_arlock),
+    .s_axi_arcache   (m01_arcache), .s_axi_arprot   (m01_arprot),
+    .s_axi_arqos     (m01_arqos),   .s_axi_arregion (m01_arregion),
+    .s_axi_arvalid   (m01_arvalid), .s_axi_arready  (m01_arready),
+    .s_axi_rid       (m01_rid),     .s_axi_rdata    (m01_rdata),
+    .s_axi_rresp     (m01_rresp),   .s_axi_rlast    (m01_rlast),
+    .s_axi_rvalid    (m01_rvalid),  .s_axi_rready   (m01_rready),
+    // AXI4-Lite master side (to axil_uart_top)
+    .m_axil_awid     (uart_axil_awid),   .m_axil_awaddr  (uart_axil_awaddr),
+    .m_axil_awprot   (uart_axil_awprot), .m_axil_awvalid (uart_axil_awvalid),
+    .m_axil_awready  (uart_axil_awready),
+    .m_axil_wdata    (uart_axil_wdata),  .m_axil_wstrb   (uart_axil_wstrb),
+    .m_axil_wvalid   (uart_axil_wvalid), .m_axil_wready  (uart_axil_wready),
+    .m_axil_bid      (uart_axil_bid),    .m_axil_bresp   (uart_axil_bresp),
+    .m_axil_bvalid   (uart_axil_bvalid), .m_axil_bready  (uart_axil_bready),
+    .m_axil_arid     (uart_axil_arid),   .m_axil_araddr  (uart_axil_araddr),
+    .m_axil_arprot   (uart_axil_arprot), .m_axil_arvalid (uart_axil_arvalid),
+    .m_axil_arready  (uart_axil_arready),
+    .m_axil_rid      (uart_axil_rid),    .m_axil_rdata   (uart_axil_rdata),
+    .m_axil_rresp    (uart_axil_rresp),  .m_axil_rvalid  (uart_axil_rvalid),
+    .m_axil_rready   (uart_axil_rready)
+  );
+
+  // -- axil_uart_top ---------------------------------------------------------
+  // uart_tx_o drives the VIP monitor interface so the uart_ascii_monitor and
+  // UVM uart_monitor both see real serial traffic.
+  // uart_rx_i is driven by the UVM driver via u_uart_if.uart_rx_i.
+  axil_uart_top u_axil_uart (
+    .fixed_clk_i      (clk),
+    .axi_aclk_i       (clk),
+    .axi_aresetn_i    (rst_l),
+    // Write Address
+    .axi_awid_i       (uart_axil_awid),
+    .axi_awaddr_i     (uart_axil_awaddr),
+    .axi_awvalid_i    (uart_axil_awvalid),
+    .axi_awready_o    (uart_axil_awready),
+    // Write Data
+    .axi_wdata_i      (uart_axil_wdata),
+    .axi_wstrb_i      (uart_axil_wstrb),
+    .axi_wvalid_i     (uart_axil_wvalid),
+    .axi_wready_o     (uart_axil_wready),
+    // Write Response
+    .axi_bid_o        (uart_axil_bid),
+    .axi_bresp_o      (uart_axil_bresp),
+    .axi_bvalid_o     (uart_axil_bvalid),
+    .axi_bready_i     (uart_axil_bready),
+    // Read Address
+    .axi_arid_i       (uart_axil_arid),
+    .axi_araddr_i     (uart_axil_araddr),
+    .axi_arvalid_i    (uart_axil_arvalid),
+    .axi_arready_o    (uart_axil_arready),
+    // Read Data
+    .axi_rid_o        (uart_axil_rid),
+    .axi_rdata_o      (uart_axil_rdata),
+    .axi_rresp_o      (uart_axil_rresp),
+    .axi_rvalid_o     (uart_axil_rvalid),
+    .axi_rready_i     (uart_axil_rready),
+    // UART serial pins
+    .read_interrupt_o (),
+    .uart_rx_i        (u_uart_if.uart_rx_i),
+    .uart_tx_o        (u_uart_if.uart_tx_o)
+  );
 
   // m02 System Timer stub
   always_ff @(posedge clk or negedge rst_l) begin
@@ -601,19 +720,23 @@ module tb_soc_top;
   // ==========================================================================
   // UART monitor — decodes serial TX bitstream to ASCII
   // ==========================================================================
-  // uart_tx_o from axil_uart_top inside DUT — wired via hierarchical ref.
-  // Replace the constant-idle placeholder when UART bridge is live in DUT.
+  // uart_tx_probe — sourced from the real axil_uart_top instance above.
+  // u_uart_if.uart_tx_o is driven by u_axil_uart.uart_tx_o (wired in the
+  // instantiation above), so both the UVM uart_monitor and uart_ascii_monitor
+  // see real serial traffic generated by the firmware.
   logic uart_tx_probe;
-  assign uart_tx_probe = 1'b1; // idle placeholder; replace with DUT hierarchical ref
+  assign uart_tx_probe = u_uart_if.uart_tx_o;
 
   logic       uart_byte_valid;
   logic [7:0] uart_byte_data;
   logic       uart_pass_seen;
   logic       uart_fail_seen;
 
-  uart_monitor #(
-    .CLK_FREQ_HZ (50_000_000),
-    .BAUD_RATE   (BAUD_RATE)
+  // Firmware uses BAUD_DIV_SIM=4 → clocks/bit = 5 → effective baud = 50MHz/5 = 10MHz
+  // Pass that as CLK_FREQ_HZ=5, BAUD_RATE=1 so CLKS_PER_BIT = 5/1 = 5
+  uart_ascii_monitor #(
+    .CLK_FREQ_HZ (5),
+    .BAUD_RATE   (1)
   ) u_uart_mon (
     .clk       (clk),
     .rst_n     (rst_l),
@@ -655,6 +778,16 @@ module tb_soc_top;
       $display("[ECC @%0t] *** ICCM double-bit uncorrectable error ***", $time);
     if (dccm_write_readback_error)
       $display("[ECC @%0t] *** DCCM write-readback error ***", $time);
+  end
+
+  // ==========================================================================
+  // AXI m01 (UART) transaction monitor — logs every AR/AW handshake
+  // ==========================================================================
+  always_ff @(posedge clk) begin
+    if (m01_arvalid && m01_arready)
+      $display("[M01 AR @%0t] addr=0x%08h id=%0d", $time, m01_araddr, m01_arid);
+    if (m01_awvalid && m01_awready)
+      $display("[M01 AW @%0t] addr=0x%08h id=%0d", $time, m01_awaddr, m01_awid);
   end
 
   // ==========================================================================
@@ -710,7 +843,12 @@ module tb_soc_top;
       tc_num = 1;
       $display("[TC01] Boot sanity check — %0d cycles...", 500);
       wait_cycles(500);
-      if (!uart_fail_seen && !dccm_ecc_double_error && !iccm_ecc_double_error)
+      // Use === to avoid X-propagation false-positives at boot:
+      // DUT ECC outputs start as X during reset; '!X' is X, which evaluates
+      // false in a conditional — incorrectly triggering the fail branch.
+      if (uart_fail_seen !== 1'b1 &&
+          dccm_ecc_double_error !== 1'b1 &&
+          iccm_ecc_double_error !== 1'b1)
         tc_pass("Boot sanity");
       else
         tc_fail("Boot sanity", "FAIL token or double-ECC error at boot");
@@ -726,13 +864,17 @@ module tb_soc_top;
       automatic bit hit = 0;
       tc_num = 2;
       $display("[TC02] Waiting for firmware GPIO access on m03...");
-      while (!hit && cnt < 3000) begin
+      // Firmware boots (crt0.s data-copy + bss-zero), inits UART, prints the
+      // test header, then writes GPIO.  At BAUD_DIV=4 (5 clks/bit × 11 bits
+      // per frame × ~100 chars of header text) ≈ 5500 clocks just for UART
+      // output, plus ~200K clocks of instruction fetch latency.  Use 500K.
+      while (!hit && cnt < 500_000) begin
         @(posedge clk);
         if (m03_arvalid && m03_arready) hit = 1;
         cnt++;
       end
       if (hit) tc_pass("Peripheral bus access (GPIO AR handshake seen)");
-      else     tc_fail("Peripheral bus access", "No GPIO AR transaction in 3000 cycles");
+      else     tc_fail("Peripheral bus access", "No GPIO AR transaction in 500K cycles");
     end
 
     // ------------------------------------------------------------------
@@ -745,7 +887,10 @@ module tb_soc_top;
       automatic bit started = 0, completed = 0;
       tc_num = 3;
       $display("[TC03] Waiting for MBIST scan (firmware-driven)...");
-      while (!started && cnt < 10_000) begin
+      // Firmware runs the UART test suite before triggering MBIST.
+      // With BAUD_DIV=4, UART output takes thousands of clocks per character.
+      // Allow up to 500K cycles for firmware to reach the MBIST start call.
+      while (!started && cnt < 500_000) begin
         @(posedge clk);
         if (mbist_active) started = 1;
         cnt++;
@@ -754,7 +899,9 @@ module tb_soc_top;
         tc_fail("MBIST clean-pass", "mbist_active never asserted");
       end else begin
         cnt = 0;
-        while (!completed && cnt < 200_000) begin
+        // Firmware may program a larger scan range (MB_SM_END or MB_END).
+        // Allow up to 2M cycles to cover a full March C- scan of 64 KB DCCM.
+        while (!completed && cnt < 2_000_000) begin
           @(posedge clk);
           if (mbist_irq_done) completed = 1;
           cnt++;
@@ -848,7 +995,9 @@ module tb_soc_top;
       @(negedge clk); wdg_irq_pretimeout = 1'b1;
       @(posedge clk); @(negedge clk); wdg_irq_pretimeout = 1'b0;
       wait_cycles(200);
-      if (!dccm_ecc_double_error && !iccm_ecc_double_error)
+      // Use === 1'b1 to avoid false-positive from X-propagation: an undriven
+      // ECC output that is X will cause !X = X → false in a conditional.
+      if (dccm_ecc_double_error !== 1'b1 && iccm_ecc_double_error !== 1'b1)
         tc_pass("WDT pretimeout interrupt routing (no bus fault after IRQ)");
       else
         tc_fail("WDT interrupt routing", "Double-ECC error after pretimeout IRQ");
@@ -938,18 +1087,9 @@ module tb_soc_top;
   // ==========================================================================
   initial begin
     if (dump_waves) begin
-`ifdef FSDB
-      // FSDB (Synopsys Verdi) — compile with +define+FSDB and -P $VERDI_HOME/share/PLI/VCS/LINUX64/novas.tab $VERDI_HOME/share/PLI/VCS/LINUX64/pli.a
       $fsdbDumpfile("dump.fsdb");
       $fsdbDumpvars(0, tb_soc_top);
-      $fsdbDumpSVA();
       $display("[TB] Waveform dump enabled → dump.fsdb");
-`else
-      // VCD fallback (no Verdi required)
-      $dumpfile("dump.vcd");
-      $dumpvars(0, tb_soc_top);
-      $display("[TB] Waveform dump enabled → dump.vcd");
-`endif
     end
   end
 

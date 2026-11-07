@@ -99,6 +99,19 @@ resolve_ip() {
         mbist|mbist_ctrl|mbist_controller)
             echo "mbist_ctrl.f"
             ;;
+        # ---- VIP targets ----
+        uart_vip)
+            echo "uart_vip.f"
+            ;;
+        gpio_vip)
+            echo "gpio_vip.f"
+            ;;
+        ecc_vip|ecc_status_vip)
+            echo "ecc_status_vip.f"
+            ;;
+        wdt_vip|wdt_timeout_vip)
+            echo "wdt_vip.f"
+            ;;
         *)
             echo ""
             ;;
@@ -114,6 +127,7 @@ run_single_ip() {
     if [ -z "$f_file" ]; then
         echo "[ERROR] Unknown IP: '$ip_key'"
         echo "Valid options: uart, gpio, timer, watchdog, ecc, mbist"
+        echo "VIP options  : uart_vip, gpio_vip, ecc_vip, wdt_vip"
         return 1
     fi
 
@@ -136,11 +150,30 @@ run_single_ip() {
     echo " Build Dir: ${build_dir}"
     echo "=================================================================="
 
+    # Base VCS compile flags (shared by all targets)
     local vcs_opts="-full64 -sverilog -notice -timescale=1ns/1ps"
+    # -v2k_generate: allow XMR through unnamed generate blocks in third-party
+    # RTL (VeeR EL2 core files).  Required for soc_firmware target.
+    vcs_opts="${vcs_opts} -v2k_generate"
     vcs_opts="${vcs_opts} ${GUI_FLAG} ${FSDB_FLAGS}"
+
+    # Detect VIP targets — they need UVM library + +UVM_TESTNAME
+    local is_vip=0
+    case "$ip_key" in uart_vip|gpio_vip|ecc_vip|ecc_status_vip|wdt_vip|wdt_timeout_vip)
+        is_vip=1 ;;
+    esac
+
+    local uvm_home="${VCS_HOME}/etc/uvm-1.2"
+    local uvm_opts=""
+    local sim_opts="-no_save"
+    if [ "$is_vip" -eq 1 ]; then
+        uvm_opts="+incdir+${uvm_home} ${uvm_home}/uvm_pkg.sv"
+        sim_opts="-no_save +UVM_TESTNAME=$(resolve_uvm_test $ip_key) +UVM_VERBOSITY=UVM_MEDIUM"
+    fi
 
     echo "[1/2] Compiling with VCS..."
     vcs ${vcs_opts} \
+        ${uvm_opts} \
         -file "${runfile}" \
         -o "${build_dir}/simv" \
         -Mdir="${build_dir}/csrc" \
@@ -148,7 +181,7 @@ run_single_ip() {
 
     echo "[2/2] Running simulation..."
     set +e
-    (cd "${build_dir}" && ./simv -no_save -l "${build_dir}/sim.log")
+    (cd "${build_dir}" && ./simv ${sim_opts} -l "${build_dir}/sim.log")
     local sim_status=$?
     set -e
 
@@ -161,6 +194,17 @@ run_single_ip() {
     echo "=================================================================="
     echo ""
     return $sim_status
+}
+
+# Map VIP target → UVM test class name
+resolve_uvm_test() {
+    case "$1" in
+        uart_vip)           echo "uart_test" ;;
+        gpio_vip)           echo "gpio_test" ;;
+        ecc_vip|ecc_status_vip) echo "ecc_status_test" ;;
+        wdt_vip|wdt_timeout_vip) echo "wdt_timeout_test" ;;
+        *)                  echo "" ;;
+    esac
 }
 
 # --- 6. Main Execution ---
@@ -184,6 +228,28 @@ if [ "$IP_ARG" = "all" ]; then
         exit 1
     else
         echo " ALL IP SIMULATIONS COMPLETED SUCCESSFULLY!"
+        exit 0
+    fi
+elif [ "$IP_ARG" = "all_vip" ]; then
+    ALL_VIPS=("uart_vip" "gpio_vip" "ecc_status_vip" "wdt_vip")
+    FAILED_IPS=()
+    PASSED_IPS=()
+
+    for ip in "${ALL_VIPS[@]}"; do
+        if run_single_ip "$ip"; then
+            PASSED_IPS+=("$ip")
+        else
+            FAILED_IPS+=("$ip")
+        fi
+    done
+
+    echo "=================== SUMMARY OF ALL VIPS ==================="
+    echo " PASSED: ${PASSED_IPS[*]}"
+    if [ ${#FAILED_IPS[@]} -gt 0 ]; then
+        echo " FAILED: ${FAILED_IPS[*]}"
+        exit 1
+    else
+        echo " ALL VIP SIMULATIONS COMPLETED SUCCESSFULLY!"
         exit 0
     fi
 else
