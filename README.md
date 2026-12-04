@@ -64,49 +64,68 @@ The SoC standardizes on **AMBA AXI4 / AXI4-Lite** throughout:
 | `0x4000_4000` | 4 KB | ECC Monitor |
 | `0x4000_5000` | 4 KB | Watchdog Timer |
 
-Full signal lists, register maps, and address-decode rules are in the [project documentation](./HC_Project_Complete_Documentation_v3.pdf).
+Full signal lists, register maps, and address-decode rules are in the [project documentation](./doc/HC_Project_Complete_Documentation_v3.pdf).
 
 ## Repository Structure
 
 ```
 .
-├── rtl/                  # SystemVerilog RTL (core wrapper, interconnect, custom IPs)
+├── rtl/                        # SystemVerilog RTL (core wrapper, interconnect, custom IPs)
+│   ├── Core/
+│   │   └── Cores-VeeR-EL2/     # CHIPS Alliance VeeR EL2 core (submodule)
+│   ├── mbist_controller/
+│   ├── ecc_monitor/
+│   ├── watchdog_timer/
+│   ├── system_timer/
+│   ├── UART/
+│   ├── gpio/
+│   ├── interconnect/
+│   └── top/
+├── firmware/                   # Bare-metal C firmware (RV32IMC)
+│   ├── crt0.s                  # Startup: stack init, .data copy, .bss zero, jump to main
+│   ├── link.ld                 # Linker script (ICCM text + DCCM data/bss/stack)
+│   ├── defines.h               # VeeR EL2 config macros
+│   ├── whisper.json            # WD Whisper ISS configuration
+│   └── test/                   # Per-peripheral test programs
+│       ├── test_common.h       # Shared register macros and test utilities
+│       ├── mbist/              # MBIST controller tests (Checkerboard + March C-)
+│       ├── ecc/                # ECC monitor tests
+│       ├── watchdog/           # Watchdog timer tests
+│       ├── uart/               # UART tests (TX/RX, loopback, parity)
+│       ├── gpio/               # GPIO tests
+│       └── timer/              # System timer tests
+├── tb/                         # Testbenches (unit + full-SoC)
+│   ├── common/
 │   ├── mbist_controller/
 │   ├── ecc_monitor/
 │   ├── watchdog_timer/
 │   ├── system_timer/
 │   ├── uart/
-│   └── gpio/
-├── fw/                   # C firmware (RV32IMC, boot/init, ISRs, result reporting)
-├── tb/                   # Testbenches (unit + full-SoC)
-├── VIPs/                 # Verification IPs for individual peripherals
-│   ├── ecc_status_vip/    # ECC status monitor VIP
-│   ├── gpio_vip/          # GPIO peripheral VIP
-│   ├── uart_vip/          # UART communication VIP
-│   └── wdt_timeout_vip/   # Watchdog timer timeout VIP
-├── docs/                 # Architecture, memory map, verification plan
-└── README.md
-```
-
-```
-.
-├── rtl/                  # SystemVerilog RTL (core wrapper, interconnect, custom IPs)
-│   ├── mbist_controller/
-│   ├── ecc_monitor/
-│   ├── watchdog_timer/
-│   ├── system_timer/
-│   ├── uart/
-│   └── gpio/
-├── fw/                   # C firmware (RV32IMC, boot/init, ISRs, result reporting)
-├── tb/                   # Testbenches (unit + full-SoC)
-├── docs/                 # Architecture, memory map, verification plan
+│   ├── gpio/
+│   └── top/
+├── VIPs/                       # UVM Verification IPs for individual peripherals
+│   ├── ecc_status_vip/         # ECC status monitor VIP
+│   │   └── ecc_status_uvm_tb/  # Agent, driver, monitor, scoreboard, sequences
+│   ├── gpio_vip/               # GPIO peripheral VIP
+│   │   └── gpio_uvm_tb/
+│   ├── uart_vip/               # UART communication VIP
+│   │   └── uart_uvm_tb/
+│   └── wdt_timeout_vip/        # Watchdog timer timeout VIP
+│       └── wdt_timeout_uvm_tb/
+├── doc/                        # Architecture, memory map, register specs, verification plan
+│   ├── HC_Project_Complete_Documentation_v3.pdf
+│   ├── mbist_controller.md
+│   ├── ecc_monitor.md
+│   ├── watchdog_timer.md
+│   └── 01_design_decisions_and_ip_specs.md
+├── run/                        # Simulation run scripts
 └── README.md
 ```
 
 
 ## Status
 
-This project is currently at the **RTL architecture specification stage** — memory map, register definitions, signal lists, control/data flow, and the verification plan are complete. RTL implementation and simulation results are in progress; see [Limitations and Future Enhancements](./HC_Project_Complete_Documentation_v3.pdf) in the full documentation for known constraints (e.g., single-bit fault localization is window-granular, not word-exact; no ICCM MBIST coverage yet; no physical timing closure).
+This project is currently at the **RTL architecture specification stage** — memory map, register definitions, signal lists, control/data flow, and the verification plan are complete. RTL implementation and simulation results are in progress; see [Limitations and Future Enhancements](./doc/HC_Project_Complete_Documentation_v3.pdf) in the full documentation for known constraints (e.g., single-bit fault localization is window-granular, not word-exact; no ICCM MBIST coverage yet; no physical timing closure).
 
 ## Toolchain
 

@@ -1081,17 +1081,14 @@ module tb_soc_top;
              TIMEOUT_CYCLES, pass_count, fail_count);
     $finish;
   end
+initial begin
+    $fsdbDumpfile("wave.fsdb");
+    $fsdbDumpvars(0, tb_top);
+end
 
   // ==========================================================================
   // Waveform dump (gated by +WAVES plusarg)
   // ==========================================================================
-  initial begin
-    if (dump_waves) begin
-      $fsdbDumpfile("dump.fsdb");
-      $fsdbDumpvars(0, tb_soc_top);
-      $display("[TB] Waveform dump enabled → dump.fsdb");
-    end
-  end
 
 endmodule
 

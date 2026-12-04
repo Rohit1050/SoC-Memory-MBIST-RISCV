@@ -20,6 +20,13 @@
     .type    _start, @function
 
 _start:
+    # ── 0. Configure Memory Region Attributes (MRAC CSR 0x7C0) ───────────────
+    # Region 4 (0x4000_0000) contains SoC MMIO peripherals: mark as side-effect
+    # (bits [9:8] = 2'b10). This ensures unaligned/exact-address 32-bit I/O.
+    li   t0, 0x5f555255
+    csrw 0x7c0, t0
+    fence
+
     # ── 1. Set stack pointer ─────────────────────────────────────────────────
     la   sp, _stack_top
 

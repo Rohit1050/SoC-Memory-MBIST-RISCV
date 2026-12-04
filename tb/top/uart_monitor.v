@@ -43,9 +43,13 @@ module uart_ascii_monitor #(
 );
 
   // ── Baud timing ────────────────────────────────────────────────────────────
-  // clocks per bit at 50 MHz / 115200 ≈ 434
-  localparam integer CLKS_PER_BIT  = CLK_FREQ_HZ / BAUD_RATE;
-  localparam integer HALF_BIT      = CLKS_PER_BIT / 2;
+  // firmware/test/uart/test_uart_external.c sets BAUD_DIV_SIM=4.
+  // The RTL transmitter fires when counter_int >= baud_div_i (counts 0..4),
+  // giving 5 clocks per bit regardless of the system clock frequency.
+  // Override the parameter-based calculation with the fixed simulation value.
+  localparam integer BAUD_DIV_SIM  = 4;
+  localparam integer CLKS_PER_BIT  = BAUD_DIV_SIM + 1;  // 5 — matches RTL
+  localparam integer HALF_BIT      = CLKS_PER_BIT / 2;  // 2
 
   // ── State machine ──────────────────────────────────────────────────────────
   localparam ST_IDLE      = 2'b00;

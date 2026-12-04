@@ -90,3 +90,29 @@ class uart_parity_sequence extends uvm_sequence #(uart_item);
   endtask
 
 endclass : uart_parity_sequence
+
+// ── Pattern sequence: sends data 0xA5 to the DUT RX pin (8N1) ─────────────────
+class uart_rx_tx_pattern_sequence extends uvm_sequence #(uart_item);
+  `uvm_object_utils(uart_rx_tx_pattern_sequence)
+
+  function new(string name = "uart_rx_tx_pattern_sequence");
+    super.new(name);
+  endfunction
+
+  task body();
+    uart_item item;
+    // No boot delay needed in standalone VIP — DUT is already initialised.
+    // (The 2 ms delay in the base sequence is only needed for full-SoC runs.)
+
+    item = uart_item::type_id::create("item_a5");
+    start_item(item);
+    item.data        = 8'hA5; // Pattern data 0xA5 (1010_0101)
+    item.parity_en   = 1'b0;  // 8N1
+    item.parity_mode = 1'b0;
+    item.stop_bits   = 1'b0;
+    finish_item(item);
+    `uvm_info(get_type_name(),
+      $sformatf("[SEQ] Successfully drove pattern byte 0xA5 into DUT via uart_rx_i"), UVM_NONE)
+  endtask
+endclass : uart_rx_tx_pattern_sequence
+

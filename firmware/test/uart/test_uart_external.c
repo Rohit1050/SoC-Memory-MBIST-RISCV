@@ -58,15 +58,41 @@ static int uart_send_byte(uint8_t data) {
  * Main
  * =============================================================================*/
 int main(void) {
+    /* ------------------------------------------------------------------
+     * 1. Configure baud divisor for simulation speed IMMEDIATELY
+     *    (Must precede any uart_print so serial monitors align to 5 clks/bit)
+     * ------------------------------------------------------------------*/
+    UART_LCR  = 0x80;               /* DLAB=1 to access baud divisor */
+    UART_BDIV = BAUD_DIV_SIM;       /* 4 (5 clocks/bit) */
+    UART_LCR  = 0x03;               /* DLAB=0, 8N1 default */
+    UART_IER  = 0x00;               /* disable all interrupts */
+
     test_header("TEST SUITE: UART External Signal Tests (uart_tx_o pin)");
 
     /* ------------------------------------------------------------------
-     * Common setup: configure baud divisor for simulation speed
+     * TEST: UART_RX_TX_PATTERN
+     * Receive pattern byte 0xA5 driven by UVM VIP sequencer on uart_rx_i,
+     * read it from UART_RBR, verify it matches 0xA5, and transmit
+     * it back on uart_tx_o for the UVM VIP monitor and waveform dump.
      * ------------------------------------------------------------------*/
-    UART_LCR  = 0x80;               /* DLAB=1 to access baud divisor */
-    UART_BDIV = BAUD_DIV_SIM;
-    UART_LCR  = 0x03;               /* DLAB=0, 8N1 default */
-    UART_IER  = 0x00;               /* disable all interrupts */
+    uart_print("\n[TEST] UART_RX_TX_PATTERN — wait for 0xA5 from UVM sequencer on uart_rx_i\n");
+
+    /* Wait for LSR[0] (Data Ready) with timeout */
+    uint32_t rx_timeout = POLL_TIMEOUT * 10;
+    while (!((UART_LSR & 0x01)) && --rx_timeout);
+
+    if (rx_timeout == 0) {
+        report_test("UART_RX_TX_PATTERN: LSR[0] data ready timeout", 0);
+    } else {
+        uint8_t rx_byte = (uint8_t)(UART_RBR & 0xFF);
+        report_test("UART_RX_TX_PATTERN: Core read byte 0xA5 from RBR", (rx_byte == 0xA5));
+
+        /* Transmit 0xA5 back out to uart_tx_o */
+        int tx_ok = uart_send_byte(rx_byte);
+        report_test("UART_RX_TX_PATTERN: Wrote 0xA5 to THR", tx_ok);
+        int temt_pat = wait_temt();
+        report_test("UART_RX_TX_PATTERN: 0xA5 drained on uart_tx_o", temt_pat);
+    }
 
     /* ------------------------------------------------------------------
      * TESTMAP: UART_LCR_PARITY

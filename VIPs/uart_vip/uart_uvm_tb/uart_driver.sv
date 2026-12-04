@@ -21,10 +21,12 @@ class uart_driver extends uvm_driver #(uart_item);
   // Publishes each driven item so the scoreboard can queue expected values
   uvm_analysis_port #(uart_item) ap;
 
-  // Must match firmware BAUD_DIV setting:  clks_per_bit = BAUD_DIV + 1
-  // Firmware uses BAUD_DIV_SIM = 4  →  5 clocks per bit
+  // RTL transmitter fires when counter_int >= baud_div_i (counts 0..4 = 5 clocks).
+  // RTL receiver similarly counts 0..baud_div_i-1 from the half-bit offset,
+  // giving the same 5-clock bit period.
+  // Both driver and monitor must hold/sample each bit for exactly 5 clocks.
   localparam int BAUD_DIV      = 4;
-  localparam int CLKS_PER_BIT  = BAUD_DIV + 1;  // 5
+  localparam int CLKS_PER_BIT  = BAUD_DIV + 1;  // 5 cycles per bit — matches RTL
 
   `uvm_component_utils(uart_driver)
 
