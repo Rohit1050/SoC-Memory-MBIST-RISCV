@@ -12,12 +12,19 @@
 //   pure split-bank storage of raw data + ECC bits exactly as the core presents
 //   them on the interface.  No ECC logic lives here.
 //
-// ICCM parameters (frozen, from design decisions doc):
-//   ICCM_BASE   = 0x0004_0000
-//   ICCM_SIZE   = 16 KB  (0x4000 bytes)
-//   NUM_BANKS   = 4      (default VeeR EL2 config)
-//   BANK_WORDS  = 16384/4/4 = 1024 32-bit words per bank
-//   ECC_WIDTH   = 7      (Hamming SECDED over 32-bit data)
+// ICCM parameters (frozen, from el2_param.vh):
+//   ICCM_SADR           = 0xEE000000  (ICCM_REGION=0x0E)
+//   ICCM_SIZE           = 64 KB       (ICCM_SIZE=0x0040 → 64 KB)
+//   NUM_BANKS           = 4           (ICCM_NUM_BANKS=4)
+//   BANK_WORDS          = 4096/4 = 1024 32-bit words per bank (ICCM_INDEX_BITS=12 → 4096 words total / 4 banks)
+//   ECC_WIDTH           = 7           (ICCM_ECC_WIDTH=7)
+//   ICCM_BANK_INDEX_LO  = 4           (el2_param.vh: ICCM_BANK_INDEX_LO=0x004)
+//     → addr[3:2] select the bank (2 bits, 4 banks)
+//     → addr[15:4] is the 12-bit word index within the bank
+//
+// Bank interleaving formula (must match el2_ifu_mem_ctl.sv):
+//   bank        = flat_word_index[1:0]  = flat_word_index % 4
+//   word_in_bank = flat_word_index[13:2] = flat_word_index / 4
 //
 // Firmware loading:
 //   At time-0 (initial block) the module calls $readmemh on the file whose
@@ -33,11 +40,11 @@
 
 module iccm_behavioral_model #(
   parameter ICCM_NUM_BANKS   = 4,
-  parameter ICCM_BANK_WORDS  = 1024,    // 32-bit words per bank
+  parameter ICCM_BANK_WORDS  = 1024,    // 32-bit words per bank (64 KB / 4 banks / 4 bytes)
   parameter ICCM_DATA_WIDTH  = 32,
   parameter ICCM_ECC_WIDTH   = 7,
-  parameter ICCM_ADDR_BITS   = 15,      // log2(16384) = 14, bits [14:1]
-  parameter BANK_INDEX_LO    = 3,       // addr bit where bank word index starts
+  parameter ICCM_ADDR_BITS   = 16,      // ICCM_BITS=16 → 64 KB address space
+  parameter BANK_INDEX_LO    = 4,       // ICCM_BANK_INDEX_LO=4 (el2_param.vh): addr[3:2]=bank select, addr[15:4]=word index
   parameter FIRMWARE_FILE    = ""       // overridden at testbench instantiation
 )(
   input  wire                                                    clk,

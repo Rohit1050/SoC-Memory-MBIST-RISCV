@@ -656,8 +656,26 @@ import el2_pkg::*;
     // PRM §2.1: rst_vec carries addr[31:1]; 0xEE000000 >> 1 = 0x7700_0000
     .rst_vec         (31'h7700_0000),
 
-    // STEP 5: nmi_int tied LOW — known gap, see header comment (a)
-    .nmi_int         (1'b0),
+    // STEP 5: nmi_int — INTEGRATION GAP (tied LOW, see header comment (a))
+    //
+    // Per the VeeR EL2 PRM §3.6, nmi_int causes a precise non-maskable trap
+    // to the address in nmi_vec.  The intended connection is:
+    //
+    //   nmi_int = dccm_ecc_double_error
+    //             (double-bit uncorrectable ECC fault from the DCCM ECC logic)
+    //
+    // This signal is available on the core's output port but has not yet been
+    // routed back to nmi_int_i in this integration.  Until it is wired:
+    //   - Double-bit DCCM faults produce RRESP=SLVERR on the DMA Slave Port
+    //     (detected by the MBIST Controller as a PASS_FAIL fault).
+    //   - The core does NOT take an NMI trap for double-bit faults.
+    //   - Single-bit (correctable) faults are handled inline by SECDED ECC
+    //     and increment mdccmect; they never reach nmi_int regardless.
+    //
+    // To complete this connection in a future pass, without modifying this
+    // file, OR the dccm_ecc_double_error output of this module into nmi_int_i
+    // at the SoC top level.
+    .nmi_int         (1'b0),  // TODO: wire to dccm_ecc_double_error at SoC top
 
     // nmi_vec and jtag_id are supposed to be tied to constants (PRM pragma)
     .nmi_vec         (31'h0),       // NMI handler not yet assigned

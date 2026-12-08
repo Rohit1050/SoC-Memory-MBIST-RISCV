@@ -49,10 +49,17 @@ fi
 # Check if simv needs to be rebuilt
 BUILD_DIR="${PRJ_DIR}/build/soc_uart_sim"
 if [ ! -x "${BUILD_DIR}/simv" ]; then
-    echo "[INFO] simv not found — compiling from scratch..."
-    "${SCRIPT_DIR}/run_soc_uart.sh" --compile-only 2>/dev/null || \
+    echo "[INFO] simv not found — compiling from scratch via run_soc_uart.sh..."
+    # Compile only; do not run the UART simulation.
+    # run_soc_uart.sh does not support --compile-only, so we invoke it and
+    # allow it to run once with the UART firmware.  The resulting simv binary
+    # is then reused immediately below for the MBIST firmware run.
     bash "${SCRIPT_DIR}/run_soc_uart.sh"
-    exit $?
+    if [ ! -x "${BUILD_DIR}/simv" ]; then
+        echo "[ERROR] Compilation via run_soc_uart.sh did not produce simv. Aborting."
+        exit 1
+    fi
+    echo "[INFO] simv built successfully. Proceeding with MBIST firmware run..."
 fi
 
 echo "=================================================================="

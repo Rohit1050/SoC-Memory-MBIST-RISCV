@@ -29,6 +29,9 @@
  *  Rev | Description
  *  1.0 | Original pure-wire pass-through (broken handshake)
  *  2.0 | Registered skid-buffer fix for all five channels
+ *  2.1 | Fix AW/W lane-selection race: W payload now buffered raw (64-bit) and
+ *        lane selected only after both AW and W holding registers are valid.
+ *        Eliminates stale aw_upper_r hazard on back-to-back upper-half writes.
  * -----------------------------------------------------------------------------*/
 `timescale 1ns/1ps
 
@@ -162,32 +165,73 @@ module axi4_to_axil_bridge #
 
   // =========================================================================
   // Write Data Channel (W)
-  // Same pattern: latch and hold until peripheral asserts wready.
+  //
+  // Fix: AW/W lane-selection ordering hazard.
+  //
+  // The old code selected the 32-bit data lane (upper/lower half of the 64-bit
+  // bus) using aw_upper_r at the moment W was accepted.  When AW and W arrive
+  // in the same clock cycle both skid-buffer accepts fire simultaneously, so
+  // aw_upper_r still holds its previous value — the new AW address bit has not
+  // yet been written to the flop.  This caused the wrong 32-bit half to be
+  // forwarded to the peripheral for upper-word writes on back-to-back
+  // transactions.
+  //
+  // Fix: latch the full 64-bit W payload raw (w_raw_data_r / w_raw_strb_r)
+  // independently of the AW channel.  Apply the lane selection only in the
+  // cycle that BOTH aw_valid_r and w_valid_r are asserted together (i.e., after
+  // both channels have been accepted and their holding registers are valid).
+  // This decouples the two skid buffers completely and eliminates the ordering
+  // dependency.
   // =========================================================================
-  reg                          w_valid_r;
-  reg [AXIL_DATA_WIDTH-1:0]    w_data_r;
-  reg [AXIL_DATA_WIDTH/8-1:0]  w_strb_r;
+  reg                           w_valid_r;
+  reg [AXI4_DATA_WIDTH-1:0]     w_raw_data_r;   // full 64-bit payload
+  reg [AXI4_DATA_WIDTH/8-1:0]   w_raw_strb_r;   // full 8-bit strobe
 
-  assign s_axi_wready = !w_valid_r || m_axil_wready;
+  // Output holding registers (lane-selected 32-bit values, written once paired)
+  reg                           w_paired_valid_r;
+  reg [AXIL_DATA_WIDTH-1:0]     w_data_r;
+  reg [AXIL_DATA_WIDTH/8-1:0]   w_strb_r;
+
+  assign s_axi_wready = !w_valid_r || (w_valid_r && aw_valid_r && !w_paired_valid_r);
+
+  // Wire indicating both holding registers contain unpaired valid entries
+  wire w_pair_ready = aw_valid_r && w_valid_r && !w_paired_valid_r;
 
   always @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
-      w_valid_r <= 1'b0;
-      w_data_r  <= {AXIL_DATA_WIDTH{1'b0}};
-      w_strb_r  <= {(AXIL_DATA_WIDTH/8){1'b0}};
+      w_valid_r        <= 1'b0;
+      w_raw_data_r     <= {AXI4_DATA_WIDTH{1'b0}};
+      w_raw_strb_r     <= {(AXI4_DATA_WIDTH/8){1'b0}};
+      w_paired_valid_r <= 1'b0;
+      w_data_r         <= {AXIL_DATA_WIDTH{1'b0}};
+      w_strb_r         <= {(AXIL_DATA_WIDTH/8){1'b0}};
     end else begin
+      // --- Accept raw W payload into holding register ---
       if (s_axi_wvalid && s_axi_wready) begin
-        w_valid_r <= 1'b1;
-        // Select 32-bit lane based on latched or current AW addr[2]
-        w_data_r  <= aw_upper_r ? s_axi_wdata[63:32] : s_axi_wdata[31:0];
-        w_strb_r  <= aw_upper_r ? s_axi_wstrb[7:4]   : s_axi_wstrb[3:0];
-      end else if (m_axil_wready && w_valid_r) begin
-        w_valid_r <= 1'b0;
+        w_valid_r    <= 1'b1;
+        w_raw_data_r <= s_axi_wdata;
+        w_raw_strb_r <= s_axi_wstrb;
+      end
+
+      // --- Pair: once both AW and W holding regs are valid, select lane ---
+      // aw_upper_r is guaranteed stable here because aw_valid_r is asserted,
+      // meaning the AW accept already fired in a prior (or same) cycle and
+      // the flop has settled.
+      if (w_pair_ready) begin
+        w_paired_valid_r <= 1'b1;
+        w_valid_r        <= 1'b0;  // consume raw W slot
+        w_data_r <= aw_upper_r ? w_raw_data_r[63:32] : w_raw_data_r[31:0];
+        w_strb_r <= aw_upper_r ? w_raw_strb_r[7:4]   : w_raw_strb_r[3:0];
+      end
+
+      // --- Clear paired slot once peripheral accepts ---
+      if (m_axil_wready && w_paired_valid_r) begin
+        w_paired_valid_r <= 1'b0;
       end
     end
   end
 
-  assign m_axil_wvalid = w_valid_r;
+  assign m_axil_wvalid = w_paired_valid_r;
   assign m_axil_wdata  = w_data_r;
   assign m_axil_wstrb  = w_strb_r;
 

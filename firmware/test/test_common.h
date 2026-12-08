@@ -54,16 +54,39 @@
 #define ALGO_CB 0x0
 #define ALGO_MC 0x1
 
-#define DCCM_BASE 0xF0040000
-/* DCCM_END is the last safe MBIST scan address — stops 8 KB below DCCM top
- * to leave room for firmware .data/.bss and stack (stack_top = 0xF0050000).
- * Full DCCM is 0xF0040000–0xF004FFFF (64 KB).  Scanning beyond 0xF004DFF8
- * would risk overwriting live stack and globals.
- * DCCM_SADR = 0xF0040000, DCCM_SIZE = 64 KB (el2_param.vh). */
-#define DCCM_END  0xF004DFF8  /* = MB_END — safe MBIST ceiling, 8 KB below top */
-#define MB_START  0xF0040000
-#define MB_END    0xF004DFF8
-#define MB_SM_END 0xF0040078
+/* ---------------------------------------------------------------------------
+ * DCCM layout (DCCM_SADR = 0xF0040000, 64 KB, el2_param.vh DCCM_REGION=0x0F)
+ *
+ *  0xF0040000  ┌──────────────────────────────────┐  ← DCCM_BASE (physical start)
+ *              │  .data section (firmware globals) │
+ *              │  .bss  section (zeroed globals)   │  ← placed here by link.ld
+ *              │  stack (grows downward from top)  │
+ *              │                                   │
+ *  0xF0042000  ├──────────────────────────────────┤  ← DCCM_DATA_BASE (safe MBIST start)
+ *              │                                   │
+ *              │   MBIST safe scan region          │  ← MB_START .. MB_END
+ *              │   (firmware does not use this)    │
+ *              │                                   │
+ *  0xF004DFF8  ├──────────────────────────────────┤  ← MB_END (safe MBIST ceiling)
+ *              │   8 KB guard: stack               │  ← stack_top = 0xF0050000
+ *  0xF004FFFF  └──────────────────────────────────┘
+ *
+ * WARNING: The MBIST controller writes test patterns across its configured
+ * address range. Scanning from DCCM_BASE (0xF0040000) would corrupt live
+ * firmware .data, .bss, and stack.  Always use DCCM_DATA_BASE as the MBIST
+ * start address in firmware tests, never DCCM_BASE directly.
+ *
+ * DCCM_BASE     : physical DCCM start (DO NOT use as MBIST start — firmware data lives here)
+ * DCCM_DATA_BASE: first address safe for MBIST (8 KB above DCCM_BASE, above firmware data)
+ * MB_START      : default MBIST scan window start  = DCCM_DATA_BASE
+ * MB_END        : default MBIST scan window end     = 8 KB below stack top 0xF0050000
+ * MB_SM_END     : small test window end             = MB_START + 120 bytes (15 words × 8)
+ * ---------------------------------------------------------------------------*/
+#define DCCM_BASE      0xF0040000  /* physical DCCM start — firmware .data/.bss live here */
+#define DCCM_DATA_BASE 0xF0042000  /* first address safe for MBIST (8 KB reserved for firmware) */
+#define MB_START  DCCM_DATA_BASE   /* MBIST scan window start — stays above firmware data */
+#define MB_END    0xF004DFF8       /* MBIST scan window end   — 8 KB guard below stack top */
+#define MB_SM_END (DCCM_DATA_BASE + 0x78) /* small window: 15 words × 8 bytes = 120 bytes */
 
 #define POLL_TIMEOUT 1000000
 

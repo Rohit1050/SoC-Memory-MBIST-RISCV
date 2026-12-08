@@ -295,9 +295,33 @@ module axil_ecc_monitor_top (
 
             // ----------------------------------------------------------------
             // 0x0C : ecc_mon_event  (W1C)
-            //   Writing bit[0]=1 with enable=1 triggers correlation.
-            //   The register has no stored state and always reads 0.
-            //   Bus completes with OKAY regardless of enable or data value.
+            //
+            // INTEGRATION NOTE — software-driven event path only:
+            //
+            // The VeeR EL2 core's mdccmect CSR (correctable-error counter) is
+            // a machine-mode register internal to the core.  It is NOT exposed
+            // as a hardware output port on el2_veer_wrapper, so this module
+            // has no direct hardware connection to mdccmect.
+            //
+            // The detection flow is therefore entirely software-driven:
+            //   1. Firmware reads mdccmect via a CSR instruction.
+            //   2. Firmware compares the new value against ECC_SHADOW_COUNT
+            //      and ECC_SHADOW_THRESH (both stored here as plain registers).
+            //   3. If the delta exceeds the threshold, firmware writes
+            //      ECC_EVENT[0]=1 to trigger the correlation logic below.
+            //
+            // This means:
+            //   - Automatic hardware detection of ECC increments is NOT
+            //     implemented.  The ECC Monitor does not wake autonomously.
+            //   - ECC_SHADOW_COUNT and ECC_SHADOW_THRESH are purely storage
+            //     registers; this module performs no arithmetic on them.
+            //   - Single-bit fault localization requires firmware polling
+            //     at a rate fast enough to observe mdccmect changes while
+            //     the MBIST scan window is still active over the suspect range.
+            //
+            // Writing bit[0]=1 with enable=1 triggers correlation.
+            // The register has no stored state and always reads 0.
+            // Bus completes with OKAY regardless of enable or data value.
             // ----------------------------------------------------------------
             `ECC_REG_EVENT: begin
               if (aw_wdata_lat[0] && ecc_mon_enable) begin

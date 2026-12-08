@@ -45,8 +45,11 @@ import uart_pkg::*;
 `define AXI_RESP_DECERR 2'b11
 
 // ── SoC memory map ─────────────────────────────────────────────────────────
-`define ICCM_BASE    32'h0004_0000
-`define DCCM_BASE    32'h0008_0000
+// ICCM_SADR = 0xEE000000 (el2_param.vh: ICCM_REGION=0x0E, 64 KB)
+// DCCM_SADR = 0xF0040000 (el2_param.vh: DCCM_REGION=0x0F, 64 KB)
+// Reset vector rst_vec = 31'h7700_0000 → full address 0xEE000000 (soc_core_integration.sv)
+`define ICCM_BASE    32'hEE00_0000
+`define DCCM_BASE    32'hF004_0000
 `define UART_BASE    32'h4000_0000
 `define TIMER_BASE   32'h4000_1000
 `define GPIO_BASE    32'h4000_2000
@@ -181,6 +184,12 @@ module tb_soc_top;
         u_iccm.data_mem[bank_i][word_i] = u_iccm.flat_image[flat_idx];
         u_iccm.ecc_mem [bank_i][word_i] = u_iccm.riscv_ecc32(u_iccm.flat_image[flat_idx]);
       end
+      // #0 barrier: flush all delta-cycle updates from the for-loop above
+      // before the simulator evaluates the reset-release below.  Without this,
+      // a simulator may schedule reset de-assertion in the same time step as
+      // the final hierarchical write, letting the core start fetching before
+      // the last ICCM bank words are visible.
+      #0;
       $display("[TB] Firmware loaded from '%s' into ICCM (%0d words)",
                firmware_file, ICCM_NUM_BANKS * ICCM_BANK_WORDS);
     end
@@ -684,11 +693,15 @@ module tb_soc_top;
 
   // ==========================================================================
   // ICCM behavioral model
+  // ICCM_BITS=16 (el2_param.vh), BANK_INDEX_LO=4, so word-index width = 16-4 = 12 bits.
+  // iccm_addr_bank_w is [11:0] which is correct for 12-bit word index.
   // ==========================================================================
   iccm_behavioral_model #(
     .ICCM_NUM_BANKS  (ICCM_NUM_BANKS),
     .ICCM_BANK_WORDS (ICCM_BANK_WORDS),
-    .FIRMWARE_FILE   ("")   // empty — runtime load done in reset initial block above
+    .ICCM_ADDR_BITS  (16),    // ICCM_BITS=16 from el2_param.vh (64 KB ICCM)
+    .BANK_INDEX_LO   (4),     // ICCM_BANK_INDEX_LO=4 from el2_param.vh
+    .FIRMWARE_FILE   ("")     // empty — runtime load done in reset initial block above
   ) u_iccm (
     .clk               (clk),
     .iccm_clken        (iccm_clken_w),

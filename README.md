@@ -145,8 +145,8 @@ graph TD
 
 | Base Address | Size | Block | Access Path |
 |---|---|---|---|
-| `0x0004_0000` | 128 KB | ICCM (instruction memory) | DMA Slave Port |
-| `0x0008_0000` | 128 KB | DCCM (data memory, SECDED ECC) | DMA Slave Port |
+| `0xEE00_0000` | 64 KB | ICCM (instruction memory) | DMA Slave Port |
+| `0xF004_0000` | 64 KB | DCCM (data memory, SECDED ECC) | DMA Slave Port |
 | `0x4000_0000` | 4 KB | UART | AXI4-Lite via crossbar m01 |
 | `0x4000_1000` | 4 KB | System Timer | AXI4-Lite via crossbar m02 |
 | `0x4000_2000` | 4 KB | GPIO | AXI4-Lite via crossbar m03 |
@@ -154,7 +154,7 @@ graph TD
 | `0x4000_4000` | 4 KB | ECC Monitor | AXI4-Lite via crossbar m05 |
 | `0x4000_5000` | 4 KB | Watchdog Timer | AXI4-Lite via crossbar m06 |
 
-> The DCCM effective start address used by the firmware linker script is `0x0008_2000` (after the ECC overhead region at the base of the 128 KB window). The MBIST scan window in firmware tests uses `0x0008_0000`–`0x0008_3FFF`.
+> ICCM and DCCM addresses come from `el2_param.vh`: `ICCM_REGION=0x0E` → `ICCM_SADR=0xEE00_0000`, `DCCM_REGION=0x0F` → `DCCM_SADR=0xF004_0000`. Confirmed by `firmware/link.ld` origins and by the reset vector `rst_vec = 31'h7700_0000` = `0xEE00_0000 >> 1` in `soc_core_integration.sv`. The linker places `.data`/`.bss` at DCCM base `0xF004_0000`; stack top is `0xF005_0000`.
 
 Full register maps for all IPs: [`doc/01_design_decisions_and_ip_specs.md`](./doc/01_design_decisions_and_ip_specs.md)
 
@@ -377,10 +377,11 @@ Six-march-element sequence (↑W0, ↑R0W1, ↑R1W0, ↓R0W1, ↓R1W0, ↑R0). D
 ### Scan Window Configuration
 
 ```c
-// Firmware example: full DCCM Checkerboard scan
+// Firmware example: full safe-region Checkerboard scan
+// MB_START / MB_END from test_common.h (safe ceiling excludes live .data/.bss)
 REG_WRITE(MBIST_ALGO_SEL,   0x0);           // Checkerboard
-REG_WRITE(MBIST_ADDR_START, 0x00080000);    // DCCM start
-REG_WRITE(MBIST_ADDR_END,   0x00083FFF);    // DCCM end (16 KB window)
+REG_WRITE(MBIST_ADDR_START, 0xF0040000);    // DCCM_SADR (el2_param.vh DCCM_REGION=0x0F)
+REG_WRITE(MBIST_ADDR_END,   0xF004DFF8);    // MB_END — 8 KB below stack top 0xF0050000
 REG_WRITE(MBIST_START,      0x1);           // Launch (self-clearing)
 while (REG_READ(MBIST_BUSY));               // Wait for completion
 uint32_t result = REG_READ(MBIST_PASS_FAIL);// 0 = PASS, 1 = FAIL
@@ -418,10 +419,10 @@ The integration is done in [`rtl/top/soc_core_integration.sv`](./rtl/top/soc_cor
 
 | Region | Base | Size | Contents |
 |---|---|---|---|
-| ICCM | `0x0004_0000` | 16 KB | `.text`, `.rodata` |
-| DCCM | `0x0008_2000` | 8 KB | `.data`, `.bss`, stack |
+| ICCM | `0xEE00_0000` | 64 KB | `.text`, `.rodata` |
+| DCCM | `0xF004_0000` | 64 KB | `.data`, `.bss`, stack (top = `0xF005_0000`) |
 
-[`firmware/crt0.s`](./firmware/crt0.s) handles: set stack pointer → copy `.data` from ICCM to DCCM → zero `.bss` → `call main`.
+[`firmware/crt0.s`](./firmware/crt0.s) handles: set stack pointer → copy `.data` from ICCM LMA to DCCM VMA → zero `.bss` → `call main`.
 
 [`firmware/link.ld`](./firmware/link.ld) maps ICCM and DCCM regions and verifies the firmware footprint fits within both windows.
 
@@ -574,13 +575,13 @@ The project is at **RTL architecture + unit simulation stage**. The following it
 
 | Item | Status | Detail |
 |---|---|---|
-| NMI wiring | Not implemented | `dccm_ecc_double_error` not yet routed to `nmi_int_i`; ECC double-bit faults trigger `SLVERR` but not an NMI trap |
-| Single-bit fault localization | Window-granular | Suspect address is the MBIST scan window boundary, not the exact word address |
-| ICCM MBIST coverage | Not implemented | MBIST DMA master targets DCCM only; ICCM has no MBIST coverage path in this design |
-| Firmware Makefile | Not committed | Build steps are manual (see [Section 11](#11-firmware-and-software)) |
-| `uart.f`, `gpio.f`, `system_timer.f` | Not committed | These file lists are referenced by `run_ip.sh` but not yet present in `run/` |
-| Physical timing closure | Not performed | No synthesis or STA results; timing constraints in `el2_constraints.sdc` are upstream only |
-| MBIST during live CPU traffic | Not validated | The DMA Slave Port arbitration under simultaneous CPU + DMA access has not been characterized |
+| NMI wiring | Not implemented | `nmi_int` is tied `1'b0` in `soc_core_integration.sv`. The intended connection — routing `dccm_ecc_double_error` to `nmi_int_i` so the core takes a precise non-maskable trap on double-bit ECC faults — has not been built. Double-bit faults currently produce `RRESP=SLVERR` (detected by MBIST) but the core takes no NMI. The fix requires no changes to `soc_core_integration.sv`; `dccm_ecc_double_error` can be OR'd into `nmi_int_i` at the SoC top. |
+| ECC Monitor — no hardware `mdccmect` input | By design constraint | `mdccmect` is a machine-mode CSR internal to the VeeR EL2 core and is not exposed as a hardware output port on `el2_veer_wrapper`. The ECC Monitor therefore has no direct hardware connection to the counter. All ECC event detection is **software-driven**: firmware reads `mdccmect` via a CSR instruction, compares it against the threshold stored in `ECC_SHADOW_THRESH`, and writes `ECC_EVENT[0]=1` to trigger correlation. `ECC_SHADOW_COUNT` and `ECC_SHADOW_THRESH` are plain storage registers; the IP performs no hardware arithmetic on them. |
+| Single-bit fault localization | Window-granular | The ECC Monitor records the MBIST scan address at the time firmware signals an ECC event. Localization is bounded by firmware polling rate and scan window size, not word-exact. |
+| ICCM MBIST coverage | Not implemented | The MBIST DMA master targets DCCM only via the DMA Slave Port. ICCM has no MBIST coverage path in this design. |
+| MBIST during live CPU traffic | Not validated | Contention between LSU (s01) and MBIST DMA (s03) on the crossbar for the DMA Slave Port (m00) has not been characterized. The crossbar uses round-robin arbitration. |
+| Firmware Makefile | Not committed | Build steps are manual; see [Section 11](#11-firmware-and-software). |
+| Physical timing closure | Not performed | No synthesis or STA results exist. Timing constraints in `el2_constraints.sdc` are upstream VeeR EL2 only. |
 
 ---
 
